@@ -14,6 +14,7 @@ import {
   MessageCircle,
   PhoneCall,
   Plus,
+  RefreshCw,
   Minus,
   ShieldAlert,
   Sparkles,
@@ -85,7 +86,9 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
   const [tray, setTray] = useState<Record<string, number>>({});
   const [orderNotes, setOrderNotes] = useState('');
   const [orderSent, setOrderSent] = useState(false);
+  const [orderError, setOrderError] = useState('');
   const [orderSubmitting, setOrderSubmitting] = useState(false);
+  const [refreshingStatuses, setRefreshingStatuses] = useState(false);
 
   // Explore filter
   const [exploreFilter, setExploreFilter] = useState('all');
@@ -240,10 +243,41 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
     }
   };
 
+  const refreshSessionRequests = async () => {
+    if (sessionRequests.length === 0) return;
+    setRefreshingStatuses(true);
+    try {
+      const ids = sessionRequests.map((r) => r.id).join(',');
+      const res = await fetch(
+        `/api/public/hotels/${encodeURIComponent(slug)}/requests-status?ids=${encodeURIComponent(ids)}`,
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.statuses)) {
+          const map = new Map<string, { status: GuestRequest['status']; updatedAt: string }>(
+            data.statuses.map((s: { id: string; status: GuestRequest['status']; updatedAt: string }) => [
+              s.id,
+              s,
+            ]),
+          );
+          setSessionRequests((prev) =>
+            prev.map((r) => {
+              const found = map.get(r.id);
+              return found ? { ...r, status: found.status, updatedAt: found.updatedAt } : r;
+            }),
+          );
+        }
+      }
+    } finally {
+      setRefreshingStatuses(false);
+    }
+  };
+
   const handlePlaceDiningOrder = async () => {
     if (!bundle || trayItems.length === 0) return;
     setOrderSubmitting(true);
     setOrderSent(false);
+    setOrderError('');
     const summary = trayItems
       .map((entry) => `${entry.qty}x ${pickLang(entry.item.name, 'en')}`)
       .join(', ');
@@ -252,7 +286,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          roomNumber: selectedRoom || 'Guest',
+          roomNumber: selectedRoom.trim() || 'Guest',
           requestType: 'Room service',
           category: 'restaurant_order',
           message: orderNotes || 'In-room dining order',
@@ -266,7 +300,11 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
         setTray({});
         setOrderNotes('');
         setOrderSent(true);
+      } else {
+        setOrderError(data.error || ui.orderError);
       }
+    } catch {
+      setOrderError(ui.orderError);
     } finally {
       setOrderSubmitting(false);
     }
@@ -334,10 +372,10 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F7F6FA] flex items-center justify-center p-6">
+      <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F7F6FA] flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white rounded-2xl border border-[#E7E4F0] p-8 text-center space-y-3">
           <div className="w-10 h-10 rounded-full border-2 border-[#7138D8] border-t-transparent animate-spin mx-auto" />
-          <div className="text-sm font-medium text-[#202027]/75">Loading digital concierge...</div>
+          <div className="text-sm font-medium text-[#202027]/75">{ui.loadingGuide}</div>
         </div>
       </div>
     );
@@ -345,17 +383,17 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
 
   if (errorMsg || !bundle) {
     return (
-      <div className="min-h-screen bg-[#F7F6FA] flex items-center justify-center p-6">
+      <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F7F6FA] flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white rounded-2xl border border-[#E7E4F0] p-8 text-center space-y-4">
           <ShieldAlert className="w-8 h-8 text-[#7138D8] mx-auto" />
-          <h1 className="text-xl font-semibold text-[#101014]">Property Unavailable</h1>
-          <p className="text-sm text-[#202027]/70">{errorMsg || 'Hotel not found.'}</p>
+          <h1 className="text-xl font-semibold text-[#101014]">{ui.propertyUnavailable}</h1>
+          <p className="text-sm text-[#202027]/70">{errorMsg || ui.propertyUnavailable}</p>
           <button
             type="button"
             onClick={onExitGuest}
             className="px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#101014] text-white hover:bg-[#7138D8] transition-colors cursor-pointer"
           >
-            Return to KAVRA
+            {ui.returnHome}
           </button>
         </div>
       </div>
@@ -404,7 +442,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
             {activeSection !== 'home' ? (
               <button
                 type="button"
-                onClick={() => setActiveSection('home')}
+                onClick={() => navigateSection('home')}
                 className="min-h-[44px] min-w-[44px] -mx-2 flex items-center justify-center rounded-xl text-[#101014] hover:bg-[#F7F6FA] cursor-pointer"
                 aria-label={ui.backHome}
               >
@@ -519,7 +557,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
 
               <button
                 type="button"
-                onClick={() => setActiveSection('contact')}
+                onClick={() => navigateSection('contact')}
                 className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#7138D8] text-white hover:bg-[#5E2BC0] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <PhoneCall className="w-3.5 h-3.5" />
@@ -872,11 +910,22 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
             </form>
 
             <div className="lg:col-span-5 rounded-3xl bg-white border border-[#E7E4F0] p-6 space-y-4">
-              <h3 className="text-base font-semibold text-[#101014]">{ui.recentRoomRequests}</h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-[#101014]">{ui.recentRoomRequests}</h3>
+                {sessionRequests.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={refreshSessionRequests}
+                    disabled={refreshingStatuses}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7138D8] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingStatuses ? 'animate-spin' : ''}`} />
+                    {ui.refreshStatus}
+                  </button>
+                )}
+              </div>
               {sessionRequests.length === 0 ? (
-                <p className="text-sm text-[#202027]/60">
-                  No requests submitted during this browser session yet.
-                </p>
+                <p className="text-sm text-[#202027]/60">{ui.noSessionRequests}</p>
               ) : (
                 <div className="divide-y divide-[#ECE9F4]">
                   {sessionRequests.map((r) => (
@@ -908,7 +957,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
                 <h2 className="text-2xl font-semibold text-[#101014]">{ui.restaurantTitle}</h2>
                 <button
                   type="button"
-                  onClick={() => setActiveSection('home')}
+                  onClick={() => navigateSection('home')}
                   className="text-xs font-semibold text-[#7138D8] hover:underline cursor-pointer"
                 >
                   {ui.backHome}
@@ -918,6 +967,11 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
               {orderSent && (
                 <div className="p-4 rounded-xl bg-[#7138D8]/10 border border-[#7138D8]/30 text-sm text-[#101014]">
                   {ui.orderSent}
+                </div>
+              )}
+              {orderError && (
+                <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+                  {orderError}
                 </div>
               )}
 
@@ -1096,22 +1150,26 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <a
-                      href={`tel:${item.contactPhone.replace(/\s+/g, '')}`}
-                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl text-xs font-semibold bg-[#101014] text-white hover:bg-[#7138D8] transition-colors"
-                    >
-                      <PhoneCall className="w-3.5 h-3.5" />
-                      {ui.callNow}
-                    </a>
-                    <a
-                      href={`https://wa.me/${item.whatsapp}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl text-xs font-semibold bg-[#7138D8] text-white hover:bg-[#5E2BC0] transition-colors"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      {ui.whatsappBtn}
-                    </a>
+                    {item.contactPhone ? (
+                      <a
+                        href={`tel:${item.contactPhone.replace(/\s+/g, '')}`}
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl text-xs font-semibold bg-[#101014] text-white hover:bg-[#7138D8] transition-colors"
+                      >
+                        <PhoneCall className="w-3.5 h-3.5" />
+                        {ui.callNow}
+                      </a>
+                    ) : null}
+                    {item.whatsapp ? (
+                      <a
+                        href={`https://wa.me/${item.whatsapp}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl text-xs font-semibold bg-[#7138D8] text-white hover:bg-[#5E2BC0] transition-colors"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        {ui.whatsappBtn}
+                      </a>
+                    ) : null}
                   </div>
                 </div>
               ))}
@@ -1126,7 +1184,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
               <h2 className="text-2xl font-semibold text-[#101014]">{ui.exploreTitle}</h2>
               <button
                 type="button"
-                onClick={() => setActiveSection('home')}
+                onClick={() => navigateSection('home')}
                 className="text-xs font-semibold text-[#7138D8] hover:underline cursor-pointer"
               >
                 {ui.backHome}
@@ -1140,13 +1198,13 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
                     key={cat}
                     type="button"
                     onClick={() => setExploreFilter(cat)}
-                    className={`min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold capitalize transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       exploreFilter === cat
                         ? 'bg-[#7138D8] text-white'
                         : 'bg-[#F7F6FA] text-[#202027]/75 hover:text-[#101014]'
                     }`}
                   >
-                    {cat === 'all' ? ui.allPlaces : cat}
+                    {cat === 'all' ? ui.allPlaces : ui.exploreCategories[cat]}
                   </button>
                 ),
               )}
@@ -1366,7 +1424,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
               <h2 className="text-2xl font-semibold text-[#101014]">{ui.contactTitle}</h2>
               <button
                 type="button"
-                onClick={() => setActiveSection('home')}
+                onClick={() => navigateSection('home')}
                 className="text-xs font-semibold text-[#7138D8] hover:underline cursor-pointer"
               >
                 {ui.backHome}
@@ -1374,42 +1432,68 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">
-              <a
-                href={`tel:${hotel.phone.replace(/\s+/g, '')}`}
-                className="p-5 rounded-2xl bg-[#101014] text-white hover:bg-[#7138D8] transition-colors flex items-center gap-4"
-              >
-                <PhoneCall className="w-6 h-6 shrink-0" />
-                <div>
-                  <div className="text-sm font-semibold">{ui.callReception}</div>
-                  <div className="text-xs text-white/75 font-mono mt-0.5">{hotel.phone || 'Front Desk'}</div>
-                </div>
-              </a>
-
-              <a
-                href={`https://wa.me/${hotel.whatsapp}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-5 rounded-2xl bg-[#7138D8] text-white hover:bg-[#5E2BC0] transition-colors flex items-center gap-4"
-              >
-                <MessageCircle className="w-6 h-6 shrink-0" />
-                <div>
-                  <div className="text-sm font-semibold">{ui.whatsappReception}</div>
-                  <div className="text-xs text-white/80 font-mono mt-0.5">
-                    +{hotel.whatsapp || 'WhatsApp'}
+              {hotel.phone ? (
+                <a
+                  href={`tel:${hotel.phone.replace(/\s+/g, '')}`}
+                  className="p-5 rounded-2xl bg-[#101014] text-white hover:bg-[#7138D8] transition-colors flex items-center gap-4"
+                >
+                  <PhoneCall className="w-6 h-6 shrink-0" />
+                  <div>
+                    <div className="text-sm font-semibold">{ui.callReception}</div>
+                    <div className="text-xs text-white/75 font-mono mt-0.5" dir="ltr">
+                      {hotel.phone}
+                    </div>
+                  </div>
+                </a>
+              ) : (
+                <div className="p-5 rounded-2xl bg-[#F7F6FA] border border-[#E7E4F0] flex items-center gap-4 opacity-70">
+                  <PhoneCall className="w-6 h-6 text-[#202027]/50 shrink-0" />
+                  <div>
+                    <div className="text-sm font-semibold text-[#101014]">{ui.callReception}</div>
+                    <div className="text-xs text-[#202027]/60 mt-0.5">{ui.contactUnavailable}</div>
                   </div>
                 </div>
-              </a>
+              )}
 
-              <a
-                href={`mailto:${hotel.email}`}
-                className="p-5 rounded-2xl bg-[#F7F6FA] border border-[#E7E4F0] hover:border-[#7138D8] transition-colors flex items-center gap-4"
-              >
-                <Mail className="w-6 h-6 text-[#7138D8] shrink-0" />
-                <div>
-                  <div className="text-sm font-semibold text-[#101014]">{ui.emailHotel}</div>
-                  <div className="text-xs text-[#202027]/70 mt-0.5">{hotel.email}</div>
+              {hotel.whatsapp ? (
+                <a
+                  href={`https://wa.me/${hotel.whatsapp}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-5 rounded-2xl bg-[#7138D8] text-white hover:bg-[#5E2BC0] transition-colors flex items-center gap-4"
+                >
+                  <MessageCircle className="w-6 h-6 shrink-0" />
+                  <div>
+                    <div className="text-sm font-semibold">{ui.whatsappReception}</div>
+                    <div className="text-xs text-white/80 font-mono mt-0.5" dir="ltr">
+                      +{hotel.whatsapp}
+                    </div>
+                  </div>
+                </a>
+              ) : (
+                <div className="p-5 rounded-2xl bg-[#F7F6FA] border border-[#E7E4F0] flex items-center gap-4 opacity-70">
+                  <MessageCircle className="w-6 h-6 text-[#202027]/50 shrink-0" />
+                  <div>
+                    <div className="text-sm font-semibold text-[#101014]">{ui.whatsappReception}</div>
+                    <div className="text-xs text-[#202027]/60 mt-0.5">{ui.contactUnavailable}</div>
+                  </div>
                 </div>
-              </a>
+              )}
+
+              {hotel.email && (
+                <a
+                  href={`mailto:${hotel.email}`}
+                  className="p-5 rounded-2xl bg-[#F7F6FA] border border-[#E7E4F0] hover:border-[#7138D8] transition-colors flex items-center gap-4"
+                >
+                  <Mail className="w-6 h-6 text-[#7138D8] shrink-0" />
+                  <div>
+                    <div className="text-sm font-semibold text-[#101014]">{ui.emailHotel}</div>
+                    <div className="text-xs text-[#202027]/70 mt-0.5" dir="ltr">
+                      {hotel.email}
+                    </div>
+                  </div>
+                </a>
+              )}
 
               <div className="p-5 rounded-2xl bg-[#F7F6FA] border border-[#E7E4F0] flex items-center gap-4">
                 <ShieldAlert className="w-6 h-6 text-[#7138D8] shrink-0" />
@@ -1434,7 +1518,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
       >
         <button
           type="button"
-          onClick={() => setActiveSection('home')}
+          onClick={() => navigateSection('home')}
           className={`h-full flex flex-col items-center justify-center gap-1 cursor-pointer ${
             activeSection === 'home' ? 'text-[#7138D8]' : 'text-[#202027]/65'
           }`}
@@ -1444,7 +1528,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
         </button>
         <button
           type="button"
-          onClick={() => setActiveSection('room_service')}
+          onClick={() => navigateSection('room_service')}
           className={`h-full flex flex-col items-center justify-center gap-1 cursor-pointer ${
             activeSection === 'room_service' ? 'text-[#7138D8]' : 'text-[#202027]/65'
           }`}
@@ -1454,7 +1538,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
         </button>
         <button
           type="button"
-          onClick={() => setActiveSection('restaurant')}
+          onClick={() => navigateSection('restaurant')}
           className={`h-full flex flex-col items-center justify-center gap-1 cursor-pointer ${
             activeSection === 'restaurant' ? 'text-[#7138D8]' : 'text-[#202027]/65'
           }`}
@@ -1464,7 +1548,7 @@ export function GuestConcierge({ slug, initialRoom = '', onExitGuest }: GuestCon
         </button>
         <button
           type="button"
-          onClick={() => setActiveSection('wifi')}
+          onClick={() => navigateSection('wifi')}
           className={`h-full flex flex-col items-center justify-center gap-1 cursor-pointer ${
             activeSection === 'wifi' ? 'text-[#7138D8]' : 'text-[#202027]/65'
           }`}

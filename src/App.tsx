@@ -46,6 +46,7 @@ export default function App() {
   const [lang, setLang] = useState<LanguageCode>('en');
   const [authToken, setAuthToken] = useState<string>('');
   const [currentUser, setCurrentUser] = useState<SafeUser | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
 
   const navigate = useCallback((nextPath: string, nextRoute: RouteState) => {
     window.history.pushState({}, '', nextPath);
@@ -57,6 +58,30 @@ export default function App() {
     const onPop = () => setRoute(parseLocation());
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Restore HttpOnly cookie session on page reload without storing tokens in localStorage
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!active) return;
+        if (data?.user) {
+          setCurrentUser(data.user);
+          setAuthToken('cookie');
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleOpenGuest = (slug = 'royal-palace') => {
@@ -78,7 +103,7 @@ export default function App() {
   };
 
   const handleAuthenticated = (token: string, user: SafeUser) => {
-    setAuthToken(token);
+    setAuthToken(token || 'cookie');
     setCurrentUser(user);
     if (user.role === 'super_admin') {
       navigate('/super-admin', { view: 'super_admin' });
@@ -87,7 +112,12 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // ignore
+    }
     setAuthToken('');
     setCurrentUser(null);
     navigate('/', { view: 'marketing' });
@@ -103,12 +133,21 @@ export default function App() {
     );
   }
 
+  if ((route.view === 'hotel_admin' || route.view === 'super_admin') && authChecking) {
+    return (
+      <div className="min-h-screen bg-[#F7F6FA] flex items-center justify-center p-6">
+        <div className="w-8 h-8 rounded-full border-2 border-[#7138D8] border-t-transparent animate-spin" />
+      </div>
+    );
+  }
+
   if (route.view === 'super_admin') {
     if (!authToken || !currentUser || currentUser.role !== 'super_admin') {
       return (
         <AuthPortal
           initialMode="super_admin"
           lang={lang}
+          onChangeLang={setLang}
           onBack={() => navigate('/', { view: 'marketing' })}
           onAuthenticated={handleAuthenticated}
         />
@@ -130,6 +169,7 @@ export default function App() {
         <AuthPortal
           initialMode="hotel"
           lang={lang}
+          onChangeLang={setLang}
           onBack={() => navigate('/', { view: 'marketing' })}
           onAuthenticated={handleAuthenticated}
         />
@@ -160,6 +200,7 @@ export default function App() {
       <AuthPortal
         initialMode={route.mode}
         lang={lang}
+        onChangeLang={setLang}
         onBack={() => navigate('/', { view: 'marketing' })}
         onAuthenticated={handleAuthenticated}
       />

@@ -73,6 +73,14 @@ export const GUEST_UI: Record<
     emailHotel: string;
     poweredBy: string;
     guestReviewsCount: string;
+    loadingGuide: string;
+    propertyUnavailable: string;
+    returnHome: string;
+    noSessionRequests: string;
+    refreshStatus: string;
+    orderError: string;
+    contactUnavailable: string;
+    exploreCategories: Record<'attraction' | 'restaurant' | 'cafe' | 'shopping' | 'activity', string>;
   }
 > = {
   en: {
@@ -147,6 +155,20 @@ export const GUEST_UI: Record<
     emailHotel: 'Email Hotel',
     poweredBy: 'Digital Guest Experience powered by KAVRA',
     guestReviewsCount: 'guest reviews',
+    loadingGuide: 'Loading digital concierge...',
+    propertyUnavailable: 'Property Unavailable',
+    returnHome: 'Return to KAVRA',
+    noSessionRequests: 'No requests submitted during this browser session yet.',
+    refreshStatus: 'Refresh Status',
+    orderError: 'Could not place your order. Please confirm your room number and try again.',
+    contactUnavailable: 'Contact details not configured yet',
+    exploreCategories: {
+      attraction: 'Attractions',
+      restaurant: 'Restaurants',
+      cafe: 'Cafes',
+      shopping: 'Shopping',
+      activity: 'Activities',
+    },
   },
   fr: {
     sampleBadge: 'Établissement Démo',
@@ -220,6 +242,20 @@ export const GUEST_UI: Record<
     emailHotel: 'Envoyer un E-mail',
     poweredBy: 'Expérience digitale propulsée par KAVRA',
     guestReviewsCount: 'avis clients',
+    loadingGuide: 'Chargement de la conciergerie...',
+    propertyUnavailable: 'Établissement Indisponible',
+    returnHome: 'Retour à KAVRA',
+    noSessionRequests: 'Aucune demande envoyée durant cette session.',
+    refreshStatus: 'Actualiser',
+    orderError: 'Impossible d’envoyer la commande. Vérifiez votre numéro de chambre.',
+    contactUnavailable: 'Coordonnées non renseignées',
+    exploreCategories: {
+      attraction: 'Attractions',
+      restaurant: 'Restaurants',
+      cafe: 'Cafés',
+      shopping: 'Shopping',
+      activity: 'Activités',
+    },
   },
   ar: {
     sampleBadge: 'نموذج فندق تجريبي',
@@ -293,5 +329,19 @@ export const GUEST_UI: Record<
     emailHotel: 'مراسلة عبر البريد',
     poweredBy: 'تجربة ضيافة رقمية مدعومة من KAVRA',
     guestReviewsCount: 'تقييم ضيوف',
+    loadingGuide: 'جاري تحميل الدليل الرقمي...',
+    propertyUnavailable: 'الفندق غير متاح حالياً',
+    returnHome: 'العودة إلى KAVRA',
+    noSessionRequests: 'لم يتم إرسال أي طلبات خلال هذه الجلسة بعد.',
+    refreshStatus: 'تحديث الحالة',
+    orderError: 'تعذر إرسال الطلب. تأكد من رقم الغرفة وحاول مجدداً.',
+    contactUnavailable: 'لم يتم إضافة بيانات التواصل بعد',
+    exploreCategories: {
+      attraction: 'معالم سياحية',
+      restaurant: 'مطاعم',
+      cafe: 'مقاهي',
+      shopping: 'تسوق',
+      activity: 'أنشطة',
+    },
   },
 };

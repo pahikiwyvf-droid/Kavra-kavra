@@ -5,11 +5,14 @@ import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
+  clearSessionCookie,
   createSessionToken,
+  extractSessionToken,
   hashPassword,
   requireAuth,
   requireHotelAdmin,
   requireSuperAdmin,
+  setSessionCookie,
   timingSafeEqualStr,
   toSafeUser,
   verifyPassword,
@@ -306,6 +309,28 @@ async function startServer() {
     res.status(201).json({ feedback: entry });
   });
 
+  app.get('/api/public/hotels/:slug/requests-status', (req, res) => {
+    const store = getStore();
+    const slug = cleanStr(req.params.slug, 80).toLowerCase();
+    const hotel = store.hotels.find((h) => h.slug.toLowerCase() === slug);
+    if (!hotel || hotel.status !== 'active') {
+      res.status(404).json({ error: 'Hotel not found' });
+      return;
+    }
+    const rawIds = cleanStr(req.query.ids, 800);
+    const idSet = new Set(
+      rawIds
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 25),
+    );
+    const statuses = store.requests
+      .filter((r) => r.hotelId === hotel.id && idSet.has(r.id))
+      .map((r) => ({ id: r.id, status: r.status, updatedAt: r.updatedAt }));
+    res.json({ statuses });
+  });
+
   // ---------------- AUTHENTICATION ----------------
 
   app.get('/api/auth/bootstrap-status', (_req, res) => {
@@ -342,6 +367,7 @@ async function startServer() {
     demoUser.passwordHash = hashPassword(password);
     persistStore();
     const token = createSessionToken(demoUser);
+    setSessionCookie(req, res, token);
     res.json({ token, user: toSafeUser(demoUser) });
   });
 
@@ -364,6 +390,7 @@ async function startServer() {
     superUser.passwordHash = hashPassword(password);
     persistStore();
     const token = createSessionToken(superUser);
+    setSessionCookie(req, res, token);
     res.json({ token, user: toSafeUser(superUser) });
   });
 
@@ -407,6 +434,7 @@ async function startServer() {
     }
 
     const token = createSessionToken(user);
+    setSessionCookie(req, res, token);
     res.json({ token, user: toSafeUser(user) });
   });
 
@@ -584,7 +612,13 @@ async function startServer() {
 
     persistStore();
     const token = createSessionToken(newUser);
+    setSessionCookie(req, res, token);
     res.status(201).json({ token, user: toSafeUser(newUser), hotel: newHotel });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   app.post('/api/auth/forgot-password', (req, res) => {
@@ -596,8 +630,74 @@ async function startServer() {
     res.json({
       sent: false,
       message:
-        'Automated email delivery is not configured in this preview environment. Contact the KAVRA Super Admin to reset your hotel administrator password.',
+        'Ask the KAVRA Super Admin to generate a 6-digit recovery code for your account in the Super Admin console, then enter it below to set a new password.',
     });
+  });
+
+  app.post('/api/auth/reset-password-confirm', (req, res) => {
+    const store = getStore();
+    const email = cleanStr(req.body?.email, 160).toLowerCase();
+    const code = cleanStr(req.body?.code, 20);
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!email || !code || newPassword.length < 6) {
+      res.status(400).json({ error: 'Email, recovery code, and new password (6+ chars) are required.' });
+      return;
+    }
+
+    const user = store.users.find((u) => u.email.toLowerCase() === email);
+    if (
+      !user ||
+      !user.recoveryCodeHash ||
+      !user.recoveryCodeExpiresAt ||
+      Date.now() > Date.parse(user.recoveryCodeExpiresAt) ||
+      !verifyPassword(code, user.recoveryCodeHash)
+    ) {
+      res.status(400).json({ error: 'Invalid or expired recovery code.' });
+      return;
+    }
+
+    user.passwordHash = hashPassword(newPassword);
+    user.recoveryCodeHash = undefined;
+    user.recoveryCodeExpiresAt = undefined;
+    persistStore();
+    const token = createSessionToken(user);
+    setSessionCookie(req, res, token);
+    res.json({ token, user: toSafeUser(user) });
+  });
+
+  app.post('/api/auth/change-password', requireAuth, (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const user = store.users.find((u) => u.id === req.session!.uid);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found' });
+      return;
+    }
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (newPassword.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      return;
+    }
+
+    let valid = false;
+    if (user.id === 'user_super_admin' && process.env.KAVRA_SUPER_ADMIN_PASSCODE?.trim()) {
+      valid = timingSafeEqualStr(currentPassword, process.env.KAVRA_SUPER_ADMIN_PASSCODE.trim());
+    } else if (user.id === 'user_royal_admin' && process.env.KAVRA_DEMO_ADMIN_PASSCODE?.trim()) {
+      valid = timingSafeEqualStr(currentPassword, process.env.KAVRA_DEMO_ADMIN_PASSCODE.trim());
+    } else if (user.passwordHash) {
+      valid = verifyPassword(currentPassword, user.passwordHash);
+    }
+
+    if (!valid) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+
+    user.passwordHash = hashPassword(newPassword);
+    persistStore();
+    res.json({ updated: true });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -607,6 +707,13 @@ async function startServer() {
       res.status(401).json({ error: 'Account not found' });
       return;
     }
+    if (user.role === 'hotel_admin' && user.hotelId) {
+      const hotel = store.hotels.find((h) => h.id === user.hotelId);
+      if (hotel && hotel.status === 'suspended') {
+        res.status(403).json({ error: 'This hotel account is currently suspended.' });
+        return;
+      }
+    }
     res.json({ user: toSafeUser(user) });
   });
 
@@ -614,7 +721,7 @@ async function startServer() {
 
   // Real-time SSE stream for hotel admin requests & feedback
   app.get('/api/admin/hotels/:hotelId/events', (req, res) => {
-    const token = cleanStr(req.query.token, 1000);
+    const token = cleanStr(req.query.token, 1000) || extractSessionToken(req);
     const session = verifySessionToken(token);
     if (!session) {
       res.status(401).json({ error: 'Unauthorized' });
@@ -913,6 +1020,27 @@ async function startServer() {
     res.status(201).json({ item });
   });
 
+  app.patch('/api/admin/hotels/:hotelId/transportation/:trId', requireHotelAdmin, (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const item = store.transportation.find(
+      (t) => t.id === req.params.trId && t.hotelId === req.params.hotelId,
+    );
+    if (!item) {
+      res.status(404).json({ error: 'Transportation item not found' });
+      return;
+    }
+    if (['taxi', 'airport_transfer', 'car_rental', 'shuttle'].includes(req.body?.type)) {
+      item.type = req.body.type;
+    }
+    if (req.body?.title !== undefined) item.title = cleanLocalized(req.body.title, item.title.en);
+    if (req.body?.description !== undefined) item.description = cleanLocalized(req.body.description, item.description.en);
+    if (req.body?.contactPhone !== undefined) item.contactPhone = cleanStr(req.body.contactPhone, 40);
+    if (req.body?.whatsapp !== undefined) item.whatsapp = cleanStr(req.body.whatsapp, 40).replace(/[^0-9]/g, '');
+    if (req.body?.priceNote !== undefined) item.priceNote = cleanStr(req.body.priceNote, 60);
+    persistStore();
+    res.json({ item });
+  });
+
   app.delete('/api/admin/hotels/:hotelId/transportation/:trId', requireHotelAdmin, (req: AuthenticatedRequest, res) => {
     const store = getStore();
     const idx = store.transportation.findIndex(
@@ -959,6 +1087,29 @@ async function startServer() {
     store.attractions.push(attraction);
     persistStore();
     res.status(201).json({ attraction });
+  });
+
+  app.patch('/api/admin/hotels/:hotelId/attractions/:attrId', requireHotelAdmin, (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const attraction = store.attractions.find(
+      (a) => a.id === req.params.attrId && a.hotelId === req.params.hotelId,
+    );
+    if (!attraction) {
+      res.status(404).json({ error: 'Place not found' });
+      return;
+    }
+    if (['attraction', 'restaurant', 'cafe', 'shopping', 'activity'].includes(req.body?.category)) {
+      attraction.category = req.body.category;
+    }
+    if (req.body?.name !== undefined) attraction.name = cleanStr(req.body.name, 120) || attraction.name;
+    if (req.body?.description !== undefined) attraction.description = cleanLocalized(req.body.description, attraction.description.en);
+    if (req.body?.distance !== undefined) attraction.distance = cleanStr(req.body.distance, 60) || attraction.distance;
+    if (req.body?.mapUrl !== undefined) {
+      const nextMap = safeUrl(req.body.mapUrl);
+      if (nextMap) attraction.mapUrl = nextMap;
+    }
+    persistStore();
+    res.json({ attraction });
   });
 
   app.delete('/api/admin/hotels/:hotelId/attractions/:attrId', requireHotelAdmin, (req: AuthenticatedRequest, res) => {
@@ -1289,8 +1440,24 @@ async function startServer() {
       return;
     }
     admin.passwordHash = hashPassword(newPassword);
+    admin.recoveryCodeHash = undefined;
+    admin.recoveryCodeExpiresAt = undefined;
     persistStore();
     res.json({ updated: true });
+  });
+
+  app.post('/api/super-admin/admins/:userId/recovery-code', requireSuperAdmin, (req, res) => {
+    const store = getStore();
+    const admin = store.users.find((u) => u.id === req.params.userId && u.role === 'hotel_admin');
+    if (!admin) {
+      res.status(404).json({ error: 'Hotel administrator not found' });
+      return;
+    }
+    const code = String(crypto.randomInt(100000, 999999));
+    admin.recoveryCodeHash = hashPassword(code);
+    admin.recoveryCodeExpiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    persistStore();
+    res.json({ code, expiresAt: admin.recoveryCodeExpiresAt, email: admin.email });
   });
 
   app.patch('/api/super-admin/plans/:planId', requireSuperAdmin, (req, res) => {

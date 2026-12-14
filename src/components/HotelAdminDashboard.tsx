@@ -3,9 +3,15 @@ import {
   BedDouble,
   Bell,
   Building2,
+  Check,
   Compass,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   Pencil,
@@ -73,7 +79,8 @@ type AdminTab =
   | 'restaurant'
   | 'offers'
   | 'local'
-  | 'feedback';
+  | 'feedback'
+  | 'security';
 
 const COVER_PRESETS = [
   {
@@ -169,32 +176,70 @@ export function HotelAdminDashboard({
   const [newTrWhatsapp, setNewTrWhatsapp] = useState('');
   const [newTrPrice, setNewTrPrice] = useState('');
   const [newTrDesc, setNewTrDesc] = useState('');
+  const [editingTransport, setEditingTransport] = useState<TransportationItem | null>(null);
 
   const [newPlaceCat, setNewPlaceCat] = useState<LocalAttraction['category']>('attraction');
   const [newPlaceName, setNewPlaceName] = useState('');
   const [newPlaceDist, setNewPlaceDist] = useState('10 min drive');
   const [newPlaceMap, setNewPlaceMap] = useState('');
   const [newPlaceDesc, setNewPlaceDesc] = useState('');
+  const [editingAttraction, setEditingAttraction] = useState<LocalAttraction | null>(null);
 
-  const authHeaders = useCallback(
-    () => ({
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    }),
-    [token],
-  );
+  // Copy URL & Security password form
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [currPass, setCurrPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showCurrPass, setShowCurrPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [changingPass, setChangingPass] = useState(false);
+  const [securityMsg, setSecurityMsg] = useState('');
+  const [securityError, setSecurityError] = useState('');
+
+  const authHeaders = useCallback(() => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token && token !== 'cookie') {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }, [token]);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
     setTimeout(() => setNotice(''), 3500);
   };
 
+  const handleCopyGuestUrl = async (url: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = url;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      setCopiedUrl(true);
+      flashNotice('Permanent guest URL copied to clipboard.');
+      setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      setErrorMsg('Could not copy guest URL.');
+    }
+  };
+
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
     try {
+      const headers: Record<string, string> = {};
+      if (token && token !== 'cookie') {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const res = await fetch(`/api/admin/hotels/${hotelId}/workspace`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
+        credentials: 'include',
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Could not load workspace');
@@ -230,9 +275,11 @@ export function HotelAdminDashboard({
   }, [loadWorkspace]);
 
   useEffect(() => {
-    const sse = new EventSource(
-      `/api/admin/hotels/${hotelId}/events?token=${encodeURIComponent(token)}`,
-    );
+    const sseUrl =
+      token && token !== 'cookie'
+        ? `/api/admin/hotels/${hotelId}/events?token=${encodeURIComponent(token)}`
+        : `/api/admin/hotels/${hotelId}/events`;
+    const sse = new EventSource(sseUrl, { withCredentials: true });
     sse.addEventListener('connected', () => setSseConnected(true));
     sse.addEventListener('request_created', (ev) => {
       try {
@@ -278,11 +325,16 @@ export function HotelAdminDashboard({
 
   const requestStats = useMemo(() => {
     const reqs = workspace?.requests || [];
+    const diningRevenue = reqs.reduce(
+      (sum, r) => sum + (typeof r.totalAmount === 'number' && r.status !== 'Cancelled' ? r.totalAmount : 0),
+      0,
+    );
     return {
       total: reqs.length,
       newCount: reqs.filter((r) => r.status === 'New').length,
       pendingCount: reqs.filter((r) => r.status === 'Pending' || r.status === 'In Progress').length,
       completedCount: reqs.filter((r) => r.status === 'Completed').length,
+      diningRevenue,
     };
   }, [workspace?.requests]);
 
@@ -332,7 +384,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/requests/${requestId}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ status }),
       });
       const json = await res.json();
@@ -358,7 +410,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/wifi`, {
         method: 'PUT',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           ssid: wifiSsid,
           password: wifiPass,
@@ -384,7 +436,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/info`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify(infoForm),
       });
       const json = await res.json();
@@ -404,7 +456,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/rooms`, {
         method: 'POST',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           number: newRoomNum,
           floor: newRoomFloor,
@@ -427,7 +479,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/rooms/${editingRoom.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           number: editingRoom.number,
           floor: editingRoom.floor,
@@ -453,7 +505,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/rooms/${roomId}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ status }),
       });
       const json = await res.json();
@@ -473,7 +525,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/rooms/${roomId}`, {
         method: 'DELETE',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
       });
       if (res.ok) {
         setWorkspace((prev) =>
@@ -492,7 +544,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/services/${svc.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ enabled: !svc.enabled }),
       });
       const json = await res.json();
@@ -517,7 +569,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/services/${editingService.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           title: editingService.title,
           description: editingService.description,
@@ -549,7 +601,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/services`, {
         method: 'POST',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ title: newSvcTitle, description: newSvcDesc }),
       });
       const json = await res.json();
@@ -572,7 +624,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/menu-categories`, {
         method: 'POST',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ name: newCatName }),
       });
       const json = await res.json();
@@ -592,7 +644,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/menu-categories/${catId}`, {
         method: 'DELETE',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
       });
       if (res.ok) {
         setWorkspace((prev) =>
@@ -615,7 +667,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/menu-items`, {
         method: 'POST',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           name: newItemName,
           description: newItemDesc,
@@ -644,7 +696,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/menu-items/${editingMenuItem.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           name: editingMenuItem.name,
           description: editingMenuItem.description,
@@ -676,7 +728,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/menu-items/${item.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ active: !item.active }),
       });
       const json = await res.json();
@@ -699,7 +751,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/menu-items/${itemId}`, {
         method: 'DELETE',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
       });
       if (res.ok) {
         setWorkspace((prev) =>
@@ -718,7 +770,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/offers`, {
         method: 'POST',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           title: newOfferTitle,
           description: newOfferDesc,
@@ -744,7 +796,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/offers/${editingOffer.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           title: editingOffer.title,
           description: editingOffer.description,
@@ -774,7 +826,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/offers/${offer.id}`, {
         method: 'PATCH',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({ active: !offer.active }),
       });
       const json = await res.json();
@@ -794,7 +846,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/offers/${offerId}`, {
         method: 'DELETE',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
       });
       if (res.ok) {
         setWorkspace((prev) =>
@@ -814,7 +866,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/transportation`, {
         method: 'POST',
-        headers: authHeaders(),
+        credentials: 'include', headers: authHeaders(),
         body: JSON.stringify({
           type: newTrType,
           title: newTrTitle,
@@ -840,15 +892,60 @@ export function HotelAdminDashboard({
     }
   };
 
-  const handleDeleteTransport = async (trId: string) => {
-    const res = await fetch(`/api/admin/hotels/${hotelId}/transportation/${trId}`, {
-      method: 'DELETE',
-      headers: authHeaders(),
-    });
-    if (res.ok) {
-      setWorkspace((prev) =>
-        prev ? { ...prev, transportation: prev.transportation.filter((t) => t.id !== trId) } : prev,
+  const handleSaveEditTransport = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingTransport) return;
+    try {
+      const res = await fetch(
+        `/api/admin/hotels/${hotelId}/transportation/${editingTransport.id}`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            type: editingTransport.type,
+            title: editingTransport.title,
+            description: editingTransport.description,
+            contactPhone: editingTransport.contactPhone,
+            whatsapp: editingTransport.whatsapp,
+            priceNote: editingTransport.priceNote,
+          }),
+        },
       );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not update transportation');
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              transportation: prev.transportation.map((t) =>
+                t.id === editingTransport.id ? json.item : t,
+              ),
+            }
+          : prev,
+      );
+      setEditingTransport(null);
+      flashNotice('Transportation contact updated.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Update failed');
+    }
+  };
+
+  const handleDeleteTransport = async (trId: string) => {
+    try {
+      const res = await fetch(`/api/admin/hotels/${hotelId}/transportation/${trId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setWorkspace((prev) =>
+          prev ? { ...prev, transportation: prev.transportation.filter((t) => t.id !== trId) } : prev,
+        );
+        flashNotice('Transportation contact removed.');
+      }
+    } catch {
+      setErrorMsg('Failed to remove transportation contact.');
     }
   };
 
@@ -858,6 +955,7 @@ export function HotelAdminDashboard({
     try {
       const res = await fetch(`/api/admin/hotels/${hotelId}/attractions`, {
         method: 'POST',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify({
           category: newPlaceCat,
@@ -881,15 +979,92 @@ export function HotelAdminDashboard({
     }
   };
 
-  const handleDeleteAttraction = async (attrId: string) => {
-    const res = await fetch(`/api/admin/hotels/${hotelId}/attractions/${attrId}`, {
-      method: 'DELETE',
-      headers: authHeaders(),
-    });
-    if (res.ok) {
-      setWorkspace((prev) =>
-        prev ? { ...prev, attractions: prev.attractions.filter((a) => a.id !== attrId) } : prev,
+  const handleSaveEditAttraction = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingAttraction) return;
+    try {
+      const res = await fetch(
+        `/api/admin/hotels/${hotelId}/attractions/${editingAttraction.id}`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            category: editingAttraction.category,
+            name: editingAttraction.name,
+            distance: editingAttraction.distance,
+            mapUrl: editingAttraction.mapUrl,
+            description: editingAttraction.description,
+          }),
+        },
       );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not update place');
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              attractions: prev.attractions.map((a) =>
+                a.id === editingAttraction.id ? json.attraction : a,
+              ),
+            }
+          : prev,
+      );
+      setEditingAttraction(null);
+      flashNotice('Local recommendation updated.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Update failed');
+    }
+  };
+
+  const handleDeleteAttraction = async (attrId: string) => {
+    try {
+      const res = await fetch(`/api/admin/hotels/${hotelId}/attractions/${attrId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        setWorkspace((prev) =>
+          prev ? { ...prev, attractions: prev.attractions.filter((a) => a.id !== attrId) } : prev,
+        );
+        flashNotice('Local recommendation removed.');
+      }
+    } catch {
+      setErrorMsg('Failed to remove place.');
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setSecurityMsg('');
+    setSecurityError('');
+    if (newPass.length < 6) {
+      setSecurityError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      setSecurityError('New password and confirmation do not match.');
+      return;
+    }
+    setChangingPass(true);
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        credentials: 'include',
+        headers: authHeaders(),
+        body: JSON.stringify({ currentPassword: currPass, newPassword: newPass }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not update password');
+      setCurrPass('');
+      setNewPass('');
+      setConfirmPass('');
+      setSecurityMsg('Password updated successfully. Use your new password next time you sign in.');
+    } catch (err) {
+      setSecurityError(err instanceof Error ? err.message : 'Failed to change password');
+    } finally {
+      setChangingPass(false);
     }
   };
 
@@ -905,6 +1080,7 @@ export function HotelAdminDashboard({
     { id: 'offers', label: 'Special Offers', icon: Sparkles },
     { id: 'local', label: 'Transport & Local Area', icon: Compass },
     { id: 'feedback', label: 'Guest Feedback', icon: Star },
+    { id: 'security', label: 'Account & Security', icon: Lock },
   ];
 
   if (loading && !workspace) {
@@ -1048,14 +1224,24 @@ export function HotelAdminDashboard({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onPreviewGuest(hotel.slug)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[#101014] text-white hover:bg-[#7138D8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            Preview Guest Page
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleCopyGuestUrl(mainHotelUrl)}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border border-[#E7E4F0] text-[#101014] hover:border-[#7138D8] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedUrl ? 'Copied' : 'Copy Link'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onPreviewGuest(hotel.slug)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[#101014] text-white hover:bg-[#7138D8] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Preview Guest Page
+            </button>
+          </div>
         </header>
 
         <main className="p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
@@ -1131,9 +1317,29 @@ export function HotelAdminDashboard({
                               {req.itemsSummary || req.message || 'No additional message'}
                             </div>
                           </div>
-                          <span className="text-xs font-semibold text-[#202027]/75 whitespace-nowrap">
-                            {req.status}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {(req.status === 'New' || req.status === 'Pending') && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateRequestStatus(req.id, 'In Progress')}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#7138D8]/10 text-[#7138D8] hover:bg-[#7138D8] hover:text-white transition-colors cursor-pointer"
+                              >
+                                Start
+                              </button>
+                            )}
+                            {req.status === 'In Progress' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateRequestStatus(req.id, 'Completed')}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+                              >
+                                Complete
+                              </button>
+                            )}
+                            <span className="text-xs font-semibold text-[#202027]/75 whitespace-nowrap">
+                              {req.status}
+                            </span>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1158,14 +1364,30 @@ export function HotelAdminDashboard({
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-sm">
+                      <span className="text-[#202027]/70">In-Room Dining Volume</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        {requestStats.diningRevenue} MAD
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
                       <span className="text-[#202027]/70">Guest Satisfaction</span>
                       <span className="font-mono font-semibold text-[#7138D8] tabular-nums">
                         {avgRating} / 5.0
                       </span>
                     </div>
                   </div>
-                  <div className="pt-3 border-t border-[#ECE9F4]">
-                    <div className="text-xs text-[#202027]/60 mb-1">Permanent Guest URL</div>
+                  <div className="pt-3 border-t border-[#ECE9F4] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs text-[#202027]/60">Permanent Guest URL</div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyGuestUrl(mainHotelUrl)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#7138D8] hover:underline cursor-pointer"
+                      >
+                        {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedUrl ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
                     <div className="font-mono text-xs text-[#101014] break-all">{mainHotelUrl}</div>
                   </div>
                 </div>
@@ -2828,6 +3050,101 @@ export function HotelAdminDashboard({
                   </button>
                 </form>
 
+                {editingTransport && (
+                  <form
+                    onSubmit={handleSaveEditTransport}
+                    className="rounded-2xl bg-[#F7F6FA] border border-[#7138D8]/40 p-5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="text-sm font-semibold">Edit Transportation: {editingTransport.title.en}</div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTransport(null)}
+                        className="text-xs text-[#202027]/60 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid sm:grid-cols-5 gap-3">
+                      <select
+                        value={editingTransport.type}
+                        onChange={(e) =>
+                          setEditingTransport({
+                            ...editingTransport,
+                            type: e.target.value as TransportationItem['type'],
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      >
+                        <option value="taxi">Taxi</option>
+                        <option value="airport_transfer">Airport Transfer</option>
+                        <option value="car_rental">Car Rental</option>
+                        <option value="shuttle">Shuttle</option>
+                      </select>
+                      <input
+                        type="text"
+                        required
+                        value={editingTransport.title.en}
+                        onChange={(e) =>
+                          setEditingTransport({
+                            ...editingTransport,
+                            title: { ...editingTransport.title, en: e.target.value },
+                          })
+                        }
+                        placeholder="Title"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editingTransport.contactPhone}
+                        onChange={(e) =>
+                          setEditingTransport({ ...editingTransport, contactPhone: e.target.value })
+                        }
+                        placeholder="Phone"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={editingTransport.whatsapp}
+                        onChange={(e) =>
+                          setEditingTransport({ ...editingTransport, whatsapp: e.target.value })
+                        }
+                        placeholder="WhatsApp digits"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={editingTransport.priceNote}
+                        onChange={(e) =>
+                          setEditingTransport({ ...editingTransport, priceNote: e.target.value })
+                        }
+                        placeholder="Price note"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                    </div>
+                    <div className="flex gap-3">
+                      <input
+                        type="text"
+                        value={editingTransport.description.en}
+                        onChange={(e) =>
+                          setEditingTransport({
+                            ...editingTransport,
+                            description: { ...editingTransport.description, en: e.target.value },
+                          })
+                        }
+                        placeholder="Description"
+                        className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                      <button
+                        type="submit"
+                        className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#101014] text-white cursor-pointer"
+                      >
+                        Save Transport
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="grid md:grid-cols-3 gap-4">
                   {workspace.transportation.map((tr) => (
                     <div
@@ -2839,13 +3156,23 @@ export function HotelAdminDashboard({
                         <div className="font-semibold text-[#101014] mt-0.5">{tr.title.en}</div>
                         <div className="text-xs text-[#202027]/70 mt-1">{tr.contactPhone}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTransport(tr.id)}
-                        className="self-end text-xs text-red-600 hover:underline cursor-pointer"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center justify-between pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTransport(tr)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#7138D8] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTransport(tr.id)}
+                          className="text-xs text-red-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -2906,6 +3233,90 @@ export function HotelAdminDashboard({
                   </button>
                 </form>
 
+                {editingAttraction && (
+                  <form
+                    onSubmit={handleSaveEditAttraction}
+                    className="rounded-2xl bg-[#F7F6FA] border border-[#7138D8]/40 p-5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="text-sm font-semibold">Edit Place: {editingAttraction.name}</div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingAttraction(null)}
+                        className="text-xs text-[#202027]/60 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="grid sm:grid-cols-4 gap-3">
+                      <select
+                        value={editingAttraction.category}
+                        onChange={(e) =>
+                          setEditingAttraction({
+                            ...editingAttraction,
+                            category: e.target.value as LocalAttraction['category'],
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      >
+                        <option value="attraction">Attraction</option>
+                        <option value="restaurant">Restaurant</option>
+                        <option value="cafe">Cafe</option>
+                        <option value="shopping">Shopping</option>
+                        <option value="activity">Activity</option>
+                      </select>
+                      <input
+                        type="text"
+                        required
+                        value={editingAttraction.name}
+                        onChange={(e) =>
+                          setEditingAttraction({ ...editingAttraction, name: e.target.value })
+                        }
+                        placeholder="Place name"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editingAttraction.distance}
+                        onChange={(e) =>
+                          setEditingAttraction({ ...editingAttraction, distance: e.target.value })
+                        }
+                        placeholder="Distance"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                      <input
+                        type="url"
+                        value={editingAttraction.mapUrl}
+                        onChange={(e) =>
+                          setEditingAttraction({ ...editingAttraction, mapUrl: e.target.value })
+                        }
+                        placeholder="Maps URL"
+                        className="px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                    </div>
+                    <div className="flex gap-3">
+                      <input
+                        type="text"
+                        value={editingAttraction.description.en}
+                        onChange={(e) =>
+                          setEditingAttraction({
+                            ...editingAttraction,
+                            description: { ...editingAttraction.description, en: e.target.value },
+                          })
+                        }
+                        placeholder="Description"
+                        className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#E2DFEC] text-sm"
+                      />
+                      <button
+                        type="submit"
+                        className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#101014] text-white cursor-pointer"
+                      >
+                        Save Place
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="grid md:grid-cols-3 gap-4">
                   {workspace.attractions.map((place) => (
                     <div
@@ -2919,13 +3330,23 @@ export function HotelAdminDashboard({
                         <div className="font-semibold text-[#101014] mt-0.5">{place.name}</div>
                         <div className="text-xs text-[#202027]/70 mt-1">{place.description.en}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAttraction(place.id)}
-                        className="self-end text-xs text-red-600 hover:underline cursor-pointer"
-                      >
-                        Remove
-                      </button>
+                      <div className="flex items-center justify-between pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingAttraction(place)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#7138D8] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAttraction(place.id)}
+                          className="text-xs text-red-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -2994,6 +3415,136 @@ export function HotelAdminDashboard({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+          {/* ACCOUNT & SECURITY */}
+          {activeTab === 'security' && (
+            <div className="grid lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5 rounded-2xl bg-white border border-[#E7E4F0] p-6 space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#7138D8]/10 text-[#7138D8] flex items-center justify-center">
+                    <KeyRound className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-semibold text-[#101014]">Administrator Profile</h2>
+                    <p className="text-xs text-[#202027]/65">Active session details</p>
+                  </div>
+                </div>
+                <div className="space-y-3 pt-2 border-t border-[#ECE9F4] text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#202027]/65">Name</span>
+                    <span className="font-medium text-[#101014]">{user.name}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#202027]/65">Email</span>
+                    <span className="font-mono text-xs text-[#101014]">{user.email}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#202027]/65">Property</span>
+                    <span className="font-medium text-[#101014]">{hotel.name}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#202027]/65">Subscription Plan</span>
+                    <span className="font-semibold text-[#7138D8]">{hotel.plan}</span>
+                  </div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleChangePassword}
+                className="lg:col-span-7 rounded-2xl bg-white border border-[#E7E4F0] p-6 space-y-4"
+              >
+                <div>
+                  <h2 className="text-base font-semibold text-[#101014]">Change Account Password</h2>
+                  <p className="text-xs text-[#202027]/65 mt-0.5">
+                    Update your login password anytime. Your session stays active across page reloads.
+                  </p>
+                </div>
+
+                {securityMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                    {securityMsg}
+                  </div>
+                )}
+                {securityError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                    {securityError}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-[#202027]/75 mb-1">
+                    Current Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showCurrPass ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={currPass}
+                      onChange={(e) => setCurrPass(e.target.value)}
+                      className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-[#E2DFEC] text-sm focus:outline-none focus:border-[#7138D8]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrPass((v) => !v)}
+                      aria-label={showCurrPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#202027]/50 hover:text-[#101014] cursor-pointer"
+                    >
+                      {showCurrPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#202027]/75 mb-1">
+                      New Password (min 6 chars)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showNewPass ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={newPass}
+                        onChange={(e) => setNewPass(e.target.value)}
+                        className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-[#E2DFEC] text-sm focus:outline-none focus:border-[#7138D8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPass((v) => !v)}
+                        aria-label={showNewPass ? 'Hide password' : 'Show password'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#202027]/50 hover:text-[#101014] cursor-pointer"
+                      >
+                        {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#202027]/75 mb-1">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type={showNewPass ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={confirmPass}
+                      onChange={(e) => setConfirmPass(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2DFEC] text-sm focus:outline-none focus:border-[#7138D8]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={changingPass}
+                  className="px-6 py-2.5 rounded-xl text-xs font-semibold bg-[#101014] text-white hover:bg-[#7138D8] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {changingPass ? 'Updating Password...' : 'Update Password'}
+                </button>
+              </form>
             </div>
           )}
         </main>

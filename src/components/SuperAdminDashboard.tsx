@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Building2,
+  Check,
+  Copy,
   CreditCard,
   ExternalLink,
+  Eye,
+  EyeOff,
   Inbox,
+  KeyRound,
   LogOut,
   Plus,
   RefreshCw,
@@ -62,23 +67,34 @@ export function SuperAdminDashboard({
   const [newAdminPassword, setNewAdminPassword] = useState('');
   const [newPlan, setNewPlan] = useState<PlanName>('Professional');
 
-  // Password reset state per admin
+  // Password reset & recovery code state per admin
   const [resetPasswords, setResetPasswords] = useState<Record<string, string>>({});
+  const [showResetPw, setShowResetPw] = useState<Record<string, boolean>>({});
+  const [showNewAdminPw, setShowNewAdminPw] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState<
+    Record<string, { code: string; expiresAt: string }>
+  >({});
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
 
-  const authHeaders = useCallback(
-    () => ({
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    }),
-    [token],
-  );
+  const authHeaders = useCallback(() => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token && token !== 'cookie') {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }, [token]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
     try {
+      const headers: Record<string, string> = {};
+      if (token && token !== 'cookie') {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const res = await fetch('/api/super-admin/overview', {
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
+        credentials: 'include',
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load platform overview');
@@ -105,6 +121,7 @@ export function SuperAdminDashboard({
     try {
       const res = await fetch('/api/super-admin/hotels', {
         method: 'POST',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify({
           name: newName,
@@ -137,6 +154,7 @@ export function SuperAdminDashboard({
     try {
       const res = await fetch(`/api/super-admin/hotels/${hotelId}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify(patch),
       });
@@ -152,12 +170,14 @@ export function SuperAdminDashboard({
     try {
       const res = await fetch(`/api/super-admin/plans/${plan.id}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify({
           monthlyPrice: plan.monthlyPrice,
           audience: plan.audience,
           description: plan.description,
           highlighted: plan.highlighted,
+          features: plan.features,
         }),
       });
       if (!res.ok) throw new Error('Plan update failed');
@@ -172,6 +192,7 @@ export function SuperAdminDashboard({
     try {
       const res = await fetch(`/api/super-admin/inquiries/${inquiryId}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify({ status }),
       });
@@ -192,6 +213,7 @@ export function SuperAdminDashboard({
     try {
       const res = await fetch(`/api/super-admin/admins/${userId}/reset-password`, {
         method: 'POST',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify({ password: pw }),
       });
@@ -201,6 +223,45 @@ export function SuperAdminDashboard({
       flashNotice('Hotel administrator password updated.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Reset failed');
+    }
+  };
+
+  const handleGenerateRecoveryCode = async (userId: string) => {
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/super-admin/admins/${userId}/recovery-code`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: authHeaders(),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not generate recovery code');
+      setRecoveryCodes((prev) => ({
+        ...prev,
+        [userId]: { code: json.code, expiresAt: json.expiresAt },
+      }));
+      flashNotice(`6-digit recovery code generated for ${json.email}.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not generate recovery code');
+    }
+  };
+
+  const handleCopyRecoveryCode = async (userId: string, code: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = code;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      setCopiedCodeId(userId);
+      setTimeout(() => setCopiedCodeId(null), 2000);
+    } catch {
+      // ignore
     }
   };
 
@@ -381,15 +442,25 @@ export function SuperAdminDashboard({
                   onChange={(e) => setNewAdminEmail(e.target.value)}
                   className="px-3.5 py-2.5 rounded-xl border border-[#E2DFEC] text-sm"
                 />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="Initial Password (6+ chars)"
-                  value={newAdminPassword}
-                  onChange={(e) => setNewAdminPassword(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl border border-[#E2DFEC] text-sm"
-                />
+                <div className="relative">
+                  <input
+                    type={showNewAdminPw ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    placeholder="Initial Password (6+ chars)"
+                    value={newAdminPassword}
+                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-[#E2DFEC] text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewAdminPw((v) => !v)}
+                    aria-label={showNewAdminPw ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#202027]/50 hover:text-[#101014] cursor-pointer"
+                  >
+                    {showNewAdminPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
                 <div className="sm:col-span-3 flex justify-end gap-2">
                   <button
                     type="button"
@@ -550,7 +621,7 @@ export function SuperAdminDashboard({
                 <div>
                   <label className="block text-xs text-[#202027]/65 mb-1">Description</label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={plan.description}
                     onChange={(e) => {
                       const updated = data.plans.map((p) =>
@@ -559,6 +630,23 @@ export function SuperAdminDashboard({
                       setData({ ...data, plans: updated });
                     }}
                     className="w-full px-3.5 py-2 rounded-xl border border-[#E2DFEC] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#202027]/65 mb-1">
+                    Included Features (one per line)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={plan.features.join('\n')}
+                    onChange={(e) => {
+                      const lines = e.target.value.split('\n');
+                      const updated = data.plans.map((p) =>
+                        p.id === plan.id ? { ...p, features: lines } : p,
+                      );
+                      setData({ ...data, plans: updated });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#E2DFEC] text-xs leading-relaxed"
                   />
                 </div>
                 <button
@@ -642,32 +730,80 @@ export function SuperAdminDashboard({
                   <th className="py-3.5 px-5 font-medium">Administrator</th>
                   <th className="py-3.5 px-4 font-medium">Email</th>
                   <th className="py-3.5 px-4 font-medium">Property</th>
-                  <th className="py-3.5 px-5 font-medium">Password Reset</th>
+                  <th className="py-3.5 px-4 font-medium">Recovery Code (Forgot Password)</th>
+                  <th className="py-3.5 px-5 font-medium">Direct Password Reset</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE9F4]">
                 {data.hotelAdmins.map((admin) => {
                   const hotel = data.hotels.find((h) => h.id === admin.hotelId);
+                  const activeCode = recoveryCodes[admin.id];
+                  const pwVisible = Boolean(showResetPw[admin.id]);
                   return (
                     <tr key={admin.id}>
                       <td className="py-3.5 px-5 font-medium text-[#101014]">{admin.name}</td>
                       <td className="py-3.5 px-4 font-mono text-xs">{admin.email}</td>
                       <td className="py-3.5 px-4 text-xs">{hotel?.name || admin.hotelId}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateRecoveryCode(admin.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#E2DFEC] hover:border-[#7138D8] hover:text-[#7138D8] cursor-pointer whitespace-nowrap"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            Generate Code
+                          </button>
+                          {activeCode && (
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#7138D8]/10 text-[#7138D8] font-mono text-xs font-semibold">
+                              <span>{activeCode.code}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyRecoveryCode(admin.id, activeCode.code)}
+                                aria-label="Copy recovery code"
+                                className="hover:text-[#101014] cursor-pointer"
+                              >
+                                {copiedCodeId === admin.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-3.5 px-5">
                         <div className="flex items-center gap-2 max-w-xs">
-                          <input
-                            type="password"
-                            minLength={6}
-                            placeholder="New password"
-                            value={resetPasswords[admin.id] || ''}
-                            onChange={(e) =>
-                              setResetPasswords((prev) => ({
-                                ...prev,
-                                [admin.id]: e.target.value,
-                              }))
-                            }
-                            className="flex-1 px-3 py-1.5 rounded-lg border border-[#E2DFEC] text-xs"
-                          />
+                          <div className="relative flex-1">
+                            <input
+                              type={pwVisible ? 'text' : 'password'}
+                              minLength={6}
+                              placeholder="New password"
+                              value={resetPasswords[admin.id] || ''}
+                              onChange={(e) =>
+                                setResetPasswords((prev) => ({
+                                  ...prev,
+                                  [admin.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 pr-8 rounded-lg border border-[#E2DFEC] text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowResetPw((prev) => ({ ...prev, [admin.id]: !pwVisible }))
+                              }
+                              aria-label={pwVisible ? 'Hide password' : 'Show password'}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-[#202027]/45 hover:text-[#101014] cursor-pointer"
+                            >
+                              {pwVisible ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={() => handleResetAdminPassword(admin.id)}

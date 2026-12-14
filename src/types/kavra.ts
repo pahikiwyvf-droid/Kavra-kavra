@@ -15,6 +15,8 @@ export interface UserRecord {
   role: UserRole;
   hotelId?: string;
   passwordHash: string;
+  recoveryCodeHash?: string;
+  recoveryCodeExpiresAt?: string;
   createdAt: string;
 }
 
